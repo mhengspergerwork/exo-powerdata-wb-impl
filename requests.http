@@ -1,0 +1,16 @@
+
+### upload data from provider A
+POST http://localhost:8080/forecast/20250325?provider=provider-A
+
+
+### upload data from provider B
+POST http://localhost:8080/forecast/20250325?provider=provider-B
+
+
+### retrieve some data from provider-A
+GET http://localhost:8080/forecast/20250325?asset=Nendaz&start_datetime=2025-03-27T00:00:00Z&end_datetime=2025-03-27T05:00:00Z&provider=provider-A
+
+
+### retrieve some data from provider-B
+GET http://localhost:8080/forecast/20250325?asset=Nendaz&start_datetime=2025-03-27T00:00:00Z&end_datetime=2025-03-27T05:00:00Z&provider=provider-B
+
