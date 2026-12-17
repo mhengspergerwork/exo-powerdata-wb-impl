@@ -155,6 +155,61 @@ public class ForecastRetrievalServiceTest {
 
 
     @Test
+    void testForwardFillWithSpecificProviderA() {
+        RetrievalForecastResponse response = retrievalService.getForecastData("20250325", assetName1,
+                startTime, endTime, "provider-A");
+
+        assertThat(response.getData())
+                .extracting(ForecastDataPoint::getPowerMw)
+                .containsExactly(100.0, 100.0, 102.0, 102.0, 102.0, 102.0);
+        assertThat(response.getData())
+                .extracting(ForecastDataPoint::getDataQuality)
+                .containsExactly(DataQuality.ORIGINAL, DataQuality.IMPUTED, DataQuality.ORIGINAL,
+                        DataQuality.IMPUTED, DataQuality.IMPUTED, DataQuality.IMPUTED);
+    }
+
+    @Test
+    void testForwardFillKeepsLeadingNullWithSpecificProviderB() {
+        RetrievalForecastResponse response = retrievalService.getForecastData("20250325", assetName1,
+                startTime, endTime, "provider-B");
+
+        assertThat(response.getData())
+                .extracting(ForecastDataPoint::getPowerMw)
+                .containsExactly(null, 201.0, 201.0, 203.0, 203.0, 203.0);
+        assertThat(response.getData())
+                .extracting(ForecastDataPoint::getDataQuality)
+                .containsExactly(null, DataQuality.ORIGINAL, DataQuality.IMPUTED,
+                        DataQuality.ORIGINAL, DataQuality.IMPUTED, DataQuality.IMPUTED);
+    }
+
+    @Test
+    void testForwardFillDoesNotLookBeforeStartDateTime() {
+        // 01:00 is null for provider-A; the 00:00 value lies outside the requested window
+        RetrievalForecastResponse response = retrievalService.getForecastData("20250325", assetName1,
+                startTime.plusHours(1), endTime, "provider-A");
+
+        assertThat(response.getData())
+                .extracting(ForecastDataPoint::getPowerMw)
+                .containsExactly(null, 102.0, 102.0, 102.0, 102.0);
+    }
+
+    @Test
+    void testGetForecastDataWithHierarchy() {
+        RetrievalForecastResponse response = retrievalService.getForecastData("20250325", assetName1,
+                startTime, endTime, null);
+
+        assertThat(response.getProvider()).isEqualTo("provider-A,provider-B");
+        // provider-A first, provider-B where A is missing, forward fill where both are missing
+        assertThat(response.getData())
+                .extracting(ForecastDataPoint::getPowerMw)
+                .containsExactly(100.0, 201.0, 102.0, 203.0, 203.0, 203.0);
+        assertThat(response.getData())
+                .extracting(ForecastDataPoint::getDataQuality)
+                .containsExactly(DataQuality.ORIGINAL, DataQuality.CHANGED, DataQuality.ORIGINAL,
+                        DataQuality.CHANGED, DataQuality.IMPUTED, DataQuality.IMPUTED);
+    }
+
+    @Test
     void testGetForecastDataAssetNotFound() {
         assertThatThrownBy(() -> retrievalService.getForecastData("20250325", "NonExistentAsset",
                 startTime, endTime, "provider-A"))

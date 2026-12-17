@@ -59,20 +59,12 @@ public class ForecastIngestionService {
             Asset asset = assetRepository.findByName(assetName)
                     .orElseGet(() -> assetRepository.save(new Asset(assetName)));
 
-            double previousPowerMw = 0.0;
             for (Map.Entry<String, Object> entry : enginesAll.entrySet()) {
                 String timestampStr = entry.getKey();
                 Object powerValue = entry.getValue();
 
                 ZonedDateTime timestamp = ZonedDateTime.parse(timestampStr);
-
-                double powerMw;
-                if (powerValue != null) {
-                    powerMw = ((Number) powerValue).doubleValue();
-                    previousPowerMw = powerMw;
-                } else {
-                    powerMw = previousPowerMw;
-                }
+                Double powerMw = powerValue != null ? ((Number) powerValue).doubleValue() : null;
 
                 Optional<ForecastData> existingData = forecastDataRepository
                         .findByCobAndProviderAndAsset(cob, provider, asset)
