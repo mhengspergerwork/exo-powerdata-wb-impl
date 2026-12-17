@@ -1,6 +1,7 @@
 package org.szi.powerfc.service;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
+import org.apache.logging.log4j.util.Strings;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
@@ -58,12 +59,20 @@ public class ForecastIngestionService {
             Asset asset = assetRepository.findByName(assetName)
                     .orElseGet(() -> assetRepository.save(new Asset(assetName)));
 
+            double previousPowerMw = 0.0;
             for (Map.Entry<String, Object> entry : enginesAll.entrySet()) {
                 String timestampStr = entry.getKey();
                 Object powerValue = entry.getValue();
 
                 ZonedDateTime timestamp = ZonedDateTime.parse(timestampStr);
-                Double powerMw = powerValue != null ? ((Number) powerValue).doubleValue() : null;
+
+                double powerMw;
+                if (powerValue != null) {
+                    powerMw = ((Number) powerValue).doubleValue();
+                    previousPowerMw = powerMw;
+                } else {
+                    powerMw = previousPowerMw;
+                }
 
                 Optional<ForecastData> existingData = forecastDataRepository
                         .findByCobAndProviderAndAsset(cob, provider, asset)
