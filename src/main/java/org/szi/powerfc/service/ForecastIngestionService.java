@@ -2,6 +2,8 @@ package org.szi.powerfc.service;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.apache.logging.log4j.util.Strings;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
@@ -23,6 +25,8 @@ import java.util.Optional;
 
 @Service
 public class ForecastIngestionService {
+
+    private static final Logger log = LoggerFactory.getLogger(ForecastIngestionService.class);
 
     @Autowired
     private AssetRepository assetRepository;
@@ -64,7 +68,7 @@ public class ForecastIngestionService {
                 Object powerValue = entry.getValue();
 
                 ZonedDateTime timestamp = ZonedDateTime.parse(timestampStr);
-                Double powerMw = powerValue != null ? ((Number) powerValue).doubleValue() : null;
+                Double powerMw = toPowerMw(powerValue, assetName, timestampStr);
 
                 Optional<ForecastData> existingData = forecastDataRepository
                         .findByCobAndProviderAndAsset(cob, provider, asset)
@@ -86,5 +90,19 @@ public class ForecastIngestionService {
         }
 
         return new IngestionResponse(inserts, updates, 0);
+    }
+
+    /**
+     * Converts a raw power value from the provider file. Anything that is not a JSON number
+     * (e.g. letters) is treated as a missing value and stored as null, to be imputed at retrieval.
+     */
+    private Double toPowerMw(Object powerValue, String assetName, String timestamp) {
+        if (powerValue instanceof Number number) {
+            return number.doubleValue();
+        }
+        if (powerValue != null) {
+            log.warn("Invalid power value '{}' for asset {} at {}, stored as missing", powerValue, assetName, timestamp);
+        }
+        return null;
     }
 }
