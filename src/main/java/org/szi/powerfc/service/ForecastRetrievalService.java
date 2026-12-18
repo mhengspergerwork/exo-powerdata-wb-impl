@@ -1,6 +1,5 @@
 package org.szi.powerfc.service;
 
-import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 import org.szi.powerfc.dto.DataQuality;
@@ -14,66 +13,65 @@ import org.szi.powerfc.repository.ForecastDataRepository;
 import java.time.LocalDate;
 import java.time.ZonedDateTime;
 import java.time.format.DateTimeFormatter;
-import java.util.*;
-import java.util.stream.Collectors;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Map;
+import java.util.Optional;
+import java.util.TreeMap;
 
 @Service
 public class ForecastRetrievalService {
 
-    @Autowired
-    private AssetRepository assetRepository;
+    private final AssetRepository assetRepository;
+    private final ForecastDataRepository forecastDataRepository;
+    private final List<String> providerHierarchy;
 
-    @Autowired
-    private ForecastDataRepository forecastDataRepository;
-
-    @Value("${forecast.provider.hierarchy}")
-    private List<String> providerHierarchy;
-
-
-    public RetrievalForecastResponse getForecastData(String cobString, String assetName,
-                                                     ZonedDateTime startDateTime, ZonedDateTime endDateTime,
-                                                     String provider) {
-
-        LocalDate cob = LocalDate.parse(cobString, DateTimeFormatter.ofPattern("yyyyMMdd"));
-
-        Optional<Asset> assetOpt = assetRepository.findByName(assetName);
-        if (assetOpt.isEmpty()) {
-            throw new IllegalArgumentException("Asset not found: " + assetName);
-        }
-        Asset asset = assetOpt.get();
-
-        List<ForecastDataPoint> dataPoints;
-        String responseProvider;
-        List<String> providers;
-
-        if (provider != null) {
-            dataPoints = getSingleProviderData(cob, asset, startDateTime, endDateTime, provider);
-            responseProvider = provider;
-            providers = List.of(provider);
-        } else {
-            dataPoints = getHierarchyData(cob, asset, startDateTime, endDateTime);
-            responseProvider = String.join(",", providerHierarchy);
-            providers = providerHierarchy;
-        }
-
-        Double valueBeforeStart = findLatestValueBefore(cob, asset, startDateTime, providers);
-        forwardFill(dataPoints, valueBeforeStart);
-
-        return new RetrievalForecastResponse(assetName, cobString, responseProvider, dataPoints);
+    public ForecastRetrievalService(AssetRepository assetRepository,
+                                    ForecastDataRepository forecastDataRepository,
+                                    @Value("${forecast.provider.hierarchy}") List<String> providerHierarchy) {
+        this.assetRepository = assetRepository;
+        this.forecastDataRepository = forecastDataRepository;
+        this.providerHierarchy = providerHierarchy;
     }
 
     /**
-     * Merges the data of all providers in the configured hierarchy: for each timestamp the value of
-     * the first provider (in hierarchy order) that has a non-null value is used. Timestamps where no
-     * provider has a value are returned with a null value, to be imputed by {@link #forwardFill}.
+     * Returns the forecast of the given provider, or, if no provider is given, of all providers merged
+     * by the configured hierarchy. Missing values are forward filled.
      */
-    private List<ForecastDataPoint> getHierarchyData(LocalDate cob, Asset asset,
-                                                     ZonedDateTime startDateTime, ZonedDateTime endDateTime) {
+    public RetrievalForecastResponse getForecastData(String cobString, String assetName,
+                                                     ZonedDateTime startDateTime, ZonedDateTime endDateTime,
+                                                     String provider) {
+        LocalDate cob = LocalDate.parse(cobString, DateTimeFormatter.BASIC_ISO_DATE);
+        Asset asset = assetRepository.findByName(assetName)
+                .orElseThrow(() -> new IllegalArgumentException("Asset not found: " + assetName));
+
+        if (provider != null && !providerHierarchy.contains(provider)) {
+            throw new IllegalArgumentException("Invalid provider: " + provider);
+        }
+
+        // a single provider is a hierarchy of one
+        List<String> providers = provider != null ? List.of(provider) : providerHierarchy;
+
+        List<ForecastDataPoint> dataPoints = mergeByHierarchy(cob, asset, startDateTime, endDateTime, providers);
+        Double valueBeforeStart = findLatestValueBefore(cob, asset, startDateTime, providers);
+        forwardFill(dataPoints, valueBeforeStart);
+
+        return new RetrievalForecastResponse(assetName, cobString, String.join(",", providers), dataPoints);
+    }
+
+    /**
+     * Merges the data of the given providers: for each timestamp the value of the first provider
+     * (in hierarchy order) that has a non-null value is used. Timestamps where no provider has a value
+     * are returned with a null value, to be imputed by {@link #forwardFill}.
+     */
+    private List<ForecastDataPoint> mergeByHierarchy(LocalDate cob, Asset asset,
+                                                     ZonedDateTime startDateTime, ZonedDateTime endDateTime,
+                                                     List<String> providers) {
         Map<ZonedDateTime, ForecastDataPoint> pointsByTimestamp = new TreeMap<>();
 
-        for (String provider : providerHierarchy) {
+        for (String provider : providers) {
             // CHANGED marks a value taken from a fallback provider
-            DataQuality quality = provider.equals(providerHierarchy.get(0))
+            DataQuality quality = provider.equals(providers.get(0))
                     ? DataQuality.ORIGINAL
                     : DataQuality.CHANGED;
 
@@ -124,29 +122,13 @@ public class ForecastRetrievalService {
      */
     private void forwardFill(List<ForecastDataPoint> dataPoints, Double valueBeforeStart) {
         Double previousValue = valueBeforeStart;
-        for (ForecastDataPoint point : dataPoints) {
-            if (point.getPowerMw() != null) {
-                previousValue = point.getPowerMw();
+        for (ForecastDataPoint dataPoint : dataPoints) {
+            if (dataPoint.getPowerMw() != null) {
+                previousValue = dataPoint.getPowerMw();
             } else if (previousValue != null) {
-                point.setPowerMw(previousValue);
-                point.setDataQuality(DataQuality.IMPUTED);
+                dataPoint.setPowerMw(previousValue);
+                dataPoint.setDataQuality(DataQuality.IMPUTED);
             }
         }
     }
-
-    private List<ForecastDataPoint> getSingleProviderData(LocalDate cob, Asset asset,
-                                                          ZonedDateTime startDateTime, ZonedDateTime endDateTime,
-                                                          String provider) {
-        List<ForecastData> rawData = forecastDataRepository
-                .findByProviderAssetAndTimeRange(cob, provider, asset, startDateTime, endDateTime);
-
-        List<ForecastDataPoint> retrieve_fc_dpts = rawData.stream()
-                .map(fd -> new ForecastDataPoint(fd.getForecastTimeStamp(),
-                        fd.getPowerMw(),
-                        fd.getPowerMw() != null ? DataQuality.ORIGINAL : null))
-                .collect(Collectors.toList());
-        return retrieve_fc_dpts;
-    }
-
-
 }

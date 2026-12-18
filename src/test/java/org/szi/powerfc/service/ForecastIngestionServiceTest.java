@@ -24,7 +24,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 public class ForecastIngestionServiceTest {
 
     private static final String COB = "20250325";
-    private static final String PROVIDER = "provider-T";
+    private static final String PROVIDER = "provider-A";
     private static final String ASSET = "IngestionTestAsset";
 
     @Autowired

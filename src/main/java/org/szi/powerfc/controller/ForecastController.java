@@ -18,6 +18,7 @@ import org.szi.powerfc.service.ForecastRetrievalService;
 
 import java.io.IOException;
 import java.time.ZonedDateTime;
+import java.time.format.DateTimeParseException;
 
 @RestController
 @RequestMapping("/forecast")
@@ -49,7 +50,7 @@ public class ForecastController {
         try {
             IngestionResponse response = ingestionService.ingestForecastData(cob, provider);
             return ResponseEntity.ok(response);
-        } catch (IOException e) {
+        } catch (IOException | IllegalArgumentException | DateTimeParseException e) {
             return ResponseEntity.badRequest().build();
         } catch (Exception e) {
             return ResponseEntity.internalServerError().build();
@@ -81,7 +82,7 @@ public class ForecastController {
         try {
             RetrievalForecastResponse response = retrievalService.getForecastData(cob, asset, start_datetime, end_datetime, provider);
             return ResponseEntity.ok(response);
-        } catch (IllegalArgumentException e) {
+        } catch (IllegalArgumentException | DateTimeParseException e) {
             return ResponseEntity.badRequest().build();
         } catch (Exception e) {
             return ResponseEntity.internalServerError().build();
