@@ -183,14 +183,46 @@ public class ForecastRetrievalServiceTest {
     }
 
     @Test
-    void testForwardFillDoesNotLookBeforeStartDateTime() {
+    void testForwardFillUsesValueBeforeStartDateTime() {
         // 01:00 is null for provider-A; the 00:00 value lies outside the requested window
         RetrievalForecastResponse response = retrievalService.getForecastData("20250325", assetName1,
                 startTime.plusHours(1), endTime, "provider-A");
 
         assertThat(response.getData())
                 .extracting(ForecastDataPoint::getPowerMw)
-                .containsExactly(null, 102.0, 102.0, 102.0, 102.0);
+                .containsExactly(100.0, 102.0, 102.0, 102.0, 102.0);
+        assertThat(response.getData().get(0).getDataQuality()).isEqualTo(DataQuality.IMPUTED);
+    }
+
+    @Test
+    void testForwardFillWithHierarchyUsesLatestValueBeforeStartDateTime() {
+        // both providers are null at 04:00; B's 203 at 03:00 is later than A's 102 at 02:00
+        RetrievalForecastResponse response = retrievalService.getForecastData("20250325", assetName1,
+                startTime.plusHours(4), endTime, null);
+
+        assertThat(response.getData())
+                .extracting(ForecastDataPoint::getPowerMw)
+                .containsExactly(203.0, 203.0);
+        assertThat(response.getData())
+                .extracting(ForecastDataPoint::getDataQuality)
+                .containsExactly(DataQuality.IMPUTED, DataQuality.IMPUTED);
+    }
+
+    @Test
+    void testForwardFillWithHierarchyPrefersHigherRankedProviderBeforeStartDateTime() {
+        // both providers have a value at 06:00 and none at 07:00
+        ZonedDateTime sixOClock = startTime.plusHours(6);
+        forecastDataRepository.save(new ForecastData(testCob, "provider-A", testAsset, sixOClock, 110.0));
+        forecastDataRepository.save(new ForecastData(testCob, "provider-B", testAsset, sixOClock, 120.0));
+        forecastDataRepository.save(new ForecastData(testCob, "provider-A", testAsset, sixOClock.plusHours(1), null));
+        forecastDataRepository.save(new ForecastData(testCob, "provider-B", testAsset, sixOClock.plusHours(1), null));
+
+        RetrievalForecastResponse response = retrievalService.getForecastData("20250325", assetName1,
+                sixOClock.plusHours(1), sixOClock.plusHours(2), null);
+
+        assertThat(response.getData())
+                .extracting(ForecastDataPoint::getPowerMw)
+                .containsExactly(110.0);
     }
 
     @Test

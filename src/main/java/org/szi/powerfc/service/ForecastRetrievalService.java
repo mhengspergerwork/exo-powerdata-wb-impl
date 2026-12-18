@@ -44,16 +44,20 @@ public class ForecastRetrievalService {
 
         List<ForecastDataPoint> dataPoints;
         String responseProvider;
+        List<String> providers;
 
         if (provider != null) {
             dataPoints = getSingleProviderData(cob, asset, startDateTime, endDateTime, provider);
             responseProvider = provider;
+            providers = List.of(provider);
         } else {
             dataPoints = getHierarchyData(cob, asset, startDateTime, endDateTime);
             responseProvider = String.join(",", providerHierarchy);
+            providers = providerHierarchy;
         }
 
-        forwardFill(dataPoints);
+        Double valueBeforeStart = findLatestValueBefore(cob, asset, startDateTime, providers);
+        forwardFill(dataPoints, valueBeforeStart);
 
         return new RetrievalForecastResponse(assetName, cobString, responseProvider, dataPoints);
     }
@@ -92,11 +96,34 @@ public class ForecastRetrievalService {
     }
 
     /**
-     * Imputes missing values with the last observed value (LOCF). Points before the first observed
-     * value in the requested range stay null.
+     * Finds the last non-null value before the requested range, so that a gap at the start of the range
+     * can be forward filled. The value at the latest timestamp wins; if several providers have a value at
+     * that timestamp, the first one in the given (hierarchy) order wins.
+     *
+     * @return the value, or null if no provider has a value before {@code startDateTime}
      */
-    private void forwardFill(List<ForecastDataPoint> dataPoints) {
-        Double previousValue = null;
+    private Double findLatestValueBefore(LocalDate cob, Asset asset, ZonedDateTime startDateTime,
+                                         List<String> providers) {
+        ForecastData latest = null;
+        for (String provider : providers) {
+            Optional<ForecastData> candidate = forecastDataRepository
+                    .findLatestNonNullBefore(cob, provider, asset, startDateTime);
+
+            // strictly later only: on equal timestamps the higher-ranked provider is kept
+            if (candidate.isPresent() && (latest == null
+                    || candidate.get().getForecastTimeStamp().isAfter(latest.getForecastTimeStamp()))) {
+                latest = candidate.get();
+            }
+        }
+        return latest != null ? latest.getPowerMw() : null;
+    }
+
+    /**
+     * Imputes missing values with the last observed value (LOCF), starting from the value before the
+     * requested range. Points stay null only if no value exists before them at all.
+     */
+    private void forwardFill(List<ForecastDataPoint> dataPoints, Double valueBeforeStart) {
+        Double previousValue = valueBeforeStart;
         for (ForecastDataPoint point : dataPoints) {
             if (point.getPowerMw() != null) {
                 previousValue = point.getPowerMw();
